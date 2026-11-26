@@ -1,0 +1,61 @@
+name: Build Mbed TLS (Windows static)
+
+on:
+  workflow_dispatch:
+    inputs:
+      vcpkg_ref:
+        description: vcpkg branch, tag, or commit
+        default: master
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Check out vcpkg
+        uses: actions/checkout@v6
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ inputs.vcpkg_ref }}
+          path: vcpkg
+          persist-credentials: false
+
+      - name: Build Mbed TLS
+        working-directory: vcpkg
+        shell: pwsh
+        run: |
+          .\bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\vcpkg.exe install mbedtls:x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify the package and record its version
+        working-directory: vcpkg
+        shell: pwsh
+        run: |
+          $package = 'installed/x64-windows-static'
+          foreach ($directory in 'lib', 'debug/lib') {
+            foreach ($library in 'mbedtls', 'mbedx509', 'mbedcrypto') {
+              $archive = Join-Path "$package/$directory" "$library.lib"
+              if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
+                throw "Missing static library: $archive"
+              }
+            }
+          }
+          $revision = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packages = .\vcpkg.exe list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @("vcpkg commit: $revision"; $packages) | Set-Content "$package/vcpkg-versions.txt"
+
+      - name: Upload vcpkg installation
+        uses: actions/upload-artifact@v6
+        with:
+          name: mbedtls-x64-windows-static
+          path: vcpkg/installed/x64-windows-static/
+          if-no-files-found: error
